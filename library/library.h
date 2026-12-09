@@ -9,6 +9,7 @@
 
 #include "structures/avl_tree.h"
 #include "structures/hash_table.h"
+#include "structures/trie.h"
 #include "tagger/track.h"
 
 struct batch_result {
@@ -37,6 +38,11 @@ struct year_key {
     bool operator<(const year_key& other) const {
         return std::tie(year, path_key) < std::tie(other.year, other.path_key);
     }
+};
+
+struct name_match {
+    std::string name;
+    std::size_t count;
 };
 
 class library {
@@ -75,6 +81,10 @@ public:
                       [&](const year_key&, const std::string& key) { f(*tracks.find(key)); });
     }
 
+    std::vector<const track*> search(const std::string& query) const;
+    std::vector<name_match> suggest(track_field f, const std::string& prefix) const;
+    static bool has_suggestions(track_field f);
+
     std::size_t size() const { return tracks.size(); }
     std::size_t modified_count() const;
 
@@ -86,10 +96,16 @@ private:
     hash_table<std::string, track> tracks;
     avl_tree<artist_key, std::string> by_artist;
     avl_tree<year_key, std::string> by_year;
+    trie<std::string> words;
+    trie<std::string> artist_names;
+    trie<std::string> album_names;
+    trie<std::string> genre_names;
 
     static std::string make_key(const std::filesystem::path& path);
     static artist_key make_artist_key(const track& t, const std::string& key);
     static year_key make_year_key(const track& t, const std::string& key);
+
+    const trie<std::string>* names_for(track_field f) const;
 
     void index_add(const track& t, const std::string& key);
     void index_remove(const track& t, const std::string& key);

@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "library/library.h"
@@ -21,6 +22,7 @@ private:
     void load(const std::filesystem::path& dir);
     void list_tracks();
     void filter_by_year();
+    void search();
     void print_listed(bool show_year) const;
     void show_track();
     void edit_track();
@@ -30,4 +32,5 @@ private:
     bool confirm_exit();
 
     std::optional<std::filesystem::path> pick_track();
+    std::optional<std::string> choose_suggestion(track_field f, const std::string& prefix);
 };

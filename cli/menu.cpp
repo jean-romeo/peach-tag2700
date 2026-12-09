@@ -91,6 +91,7 @@ void menu::run(const std::optional<fs::path>& initial_dir) {
         else if (choice == "6") remove_track();
         else if (choice == "7") save_all();
         else if (choice == "8") filter_by_year();
+        else if (choice == "9") search();
         else if (choice == "0") {
             if (confirm_exit())
                 return;
@@ -116,6 +117,7 @@ void menu::print_options() const {
               << "6. remove from library\n"
               << "7. save all\n"
               << "8. filter by year\n"
+              << "9. search\n"
               << "0. exit\n";
 }
 
@@ -241,12 +243,64 @@ void menu::edit_track() {
             std::cout << "invalid field: \"" << *line << "\"\n";
             continue;
         }
-        auto value = console::prompt(std::string("new ") + f->label + " (empty clears): ");
+        const bool can_suggest = library::has_suggestions(f->field);
+        auto value = console::prompt(std::string("new ") + f->label +
+                                     (can_suggest ? " (empty clears, end with * to search): "
+                                                  : " (empty clears): "));
         if (!value)
             return;
 
+        if (can_suggest && !value->empty() && value->back() == '*') {
+            auto chosen = choose_suggestion(f->field, value->substr(0, value->size() - 1));
+            if (!chosen)
+                continue;
+            *value = *chosen;
+        }
+
         lib.set_field(*path, f->field, *value);
     }
+}
+
+std::optional<std::string> menu::choose_suggestion(track_field f, const std::string& prefix) {
+    const std::vector<name_match> matches = lib.suggest(f, prefix);
+    if (matches.empty()) {
+        std::cout << "nothing in the library starts with \"" << prefix << "\"\n";
+        return std::nullopt;
+    }
+
+    const std::size_t max_shown = 20;
+    for (std::size_t i = 0; i < matches.size() && i < max_shown; ++i)
+        std::cout << padded(std::to_string(i + 1) + ".", 5) << matches[i].name << " ("
+                  << matches[i].count << " track" << (matches[i].count == 1 ? "" : "s") << ")\n";
+    if (matches.size() > max_shown)
+        std::cout << "  ... and " << matches.size() - max_shown << " more, type more letters\n";
+
+    auto line = console::prompt("choose (enter to cancel): ");
+    if (!line)
+        return std::nullopt;
+    auto n = console::to_number(*line);
+    if (!n || *n == 0 || *n > matches.size() || *n > max_shown) {
+        if (!console::trim(*line).empty())
+            std::cout << "invalid choice: \"" << *line << "\"\n";
+        return std::nullopt;
+    }
+    return matches[*n - 1].name;
+}
+
+void menu::search() {
+    auto line = console::prompt("search (start of any word in title, artist or album): ");
+    if (!line || console::trim(*line).empty())
+        return;
+
+    listed.clear();
+    for (const track* t : lib.search(*line))
+        listed.push_back(t->path);
+
+    if (listed.empty()) {
+        std::cout << "no tracks match \"" << *line << "\"\n";
+        return;
+    }
+    print_listed(false);
 }
 
 void menu::clear_track() {

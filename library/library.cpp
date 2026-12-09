@@ -21,6 +21,26 @@ std::string to_lower(std::string s) {
     return s;
 }
 
+bool is_word_char(unsigned char c) {
+    return std::isalnum(c) || c >= 0x80;
+}
+
+std::vector<std::string> split_words(const std::string& text) {
+    std::vector<std::string> result;
+    std::string current;
+    for (unsigned char c : text) {
+        if (is_word_char(c)) {
+            current.push_back(static_cast<char>(std::tolower(c)));
+        } else if (!current.empty()) {
+            result.push_back(current);
+            current.clear();
+        }
+    }
+    if (!current.empty())
+        result.push_back(current);
+    return result;
+}
+
 int leading_number(const std::string& s) {
     int value = 0;
     std::size_t i = 0;
@@ -79,11 +99,98 @@ year_key library::make_year_key(const track& t, const std::string& key) {
 void library::index_add(const track& t, const std::string& key) {
     by_artist.insert(make_artist_key(t, key), key);
     by_year.insert(make_year_key(t, key), key);
+
+    for (const std::string* text : {&t.title, &t.artist, &t.album})
+        for (const std::string& w : split_words(*text))
+            words.insert(w, key);
+
+    artist_names.insert(to_lower(t.artist), key);
+    artist_names.insert(to_lower(t.album_artist), key);
+    album_names.insert(to_lower(t.album), key);
+    genre_names.insert(to_lower(t.genre), key);
 }
 
 void library::index_remove(const track& t, const std::string& key) {
     by_artist.erase(make_artist_key(t, key));
     by_year.erase(make_year_key(t, key));
+
+    for (const std::string* text : {&t.title, &t.artist, &t.album})
+        for (const std::string& w : split_words(*text))
+            words.erase(w, key);
+
+    artist_names.erase(to_lower(t.artist), key);
+    artist_names.erase(to_lower(t.album_artist), key);
+    album_names.erase(to_lower(t.album), key);
+    genre_names.erase(to_lower(t.genre), key);
+}
+
+std::vector<const track*> library::search(const std::string& query) const {
+    const std::vector<std::string> terms = split_words(query);
+    std::vector<const track*> result;
+    if (terms.empty())
+        return result;
+
+    hash_table<std::string, std::size_t> matched_terms;
+    for (const std::string& term : terms) {
+        hash_table<std::string, bool> seen;
+        words.for_each_with_prefix(term, [&](const std::string&, const std::vector<std::string>& ids) {
+            for (const std::string& id : ids) {
+                if (seen.contains(id))
+                    continue;
+                seen.insert(id, true);
+                std::size_t* count = matched_terms.find(id);
+                matched_terms.insert(id, count ? *count + 1 : 1);
+            }
+        });
+    }
+
+    by_artist.for_each([&](const artist_key&, const std::string& key) {
+        const std::size_t* count = matched_terms.find(key);
+        if (count && *count == terms.size())
+            result.push_back(tracks.find(key));
+    });
+    return result;
+}
+
+bool library::has_suggestions(track_field f) {
+    return f == track_field::artist || f == track_field::album_artist ||
+           f == track_field::album || f == track_field::genre;
+}
+
+const trie<std::string>* library::names_for(track_field f) const {
+    switch (f) {
+    case track_field::artist:
+    case track_field::album_artist: return &artist_names;
+    case track_field::album:        return &album_names;
+    case track_field::genre:        return &genre_names;
+    default:                        return nullptr;
+    }
+}
+
+std::vector<name_match> library::suggest(track_field f, const std::string& prefix) const {
+    std::vector<name_match> result;
+    const trie<std::string>* names = names_for(f);
+    if (!names)
+        return result;
+
+    names->for_each_with_prefix(to_lower(prefix), [&](const std::string& lowered,
+                                                      const std::vector<std::string>& ids) {
+        std::string display = lowered;
+        for (const std::string& id : ids) {
+            const track* t = tracks.find(id);
+            const std::string& value = field_value(*t, f);
+            if (to_lower(value) == lowered) {
+                display = value;
+                break;
+            }
+            if (f == track_field::artist && to_lower(t->album_artist) == lowered) {
+                display = t->album_artist;
+                break;
+            }
+        }
+        result.push_back(name_match{display, ids.size()});
+    });
+    return result;
 }
 
 bool library::load_file(const fs::path& path) {
