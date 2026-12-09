@@ -1,0 +1,266 @@
+#include "cli/menu.h"
+
+#include <iostream>
+#include <string>
+
+#include "cli/console.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+struct field_label {
+    track_field field;
+    const char* label;
+};
+
+const field_label field_labels[] = {
+    {track_field::title, "title"},
+    {track_field::artist, "artist"},
+    {track_field::album, "album"},
+    {track_field::album_artist, "album artist"},
+    {track_field::genre, "genre"},
+    {track_field::date, "date"},
+    {track_field::track_number, "track"},
+    {track_field::disc_number, "disc"},
+    {track_field::comment, "comment"},
+    {track_field::isrc, "isrc"},
+};
+
+const std::size_t field_count = sizeof(field_labels) / sizeof(field_labels[0]);
+
+const field_label* find_field(const std::string& input) {
+    const std::string text = console::trim(input);
+
+    if (auto n = console::to_number(text))
+        return (*n >= 1 && *n <= field_count) ? &field_labels[*n - 1] : nullptr;
+
+    for (const auto& f : field_labels)
+        if (text == f.label)
+            return &f;
+    return nullptr;
+}
+
+std::string padded(const std::string& s, std::size_t width) {
+    return s.size() >= width ? s : s + std::string(width - s.size(), ' ');
+}
+
+std::string display_name(const track& t) {
+    if (t.artist.empty() && t.title.empty())
+        return t.path.filename().u8string();
+    return (t.artist.empty() ? "?" : t.artist) + " - " + (t.title.empty() ? "?" : t.title);
+}
+
+std::string format_length(int seconds) {
+    std::string s = std::to_string(seconds % 60);
+    return std::to_string(seconds / 60) + ":" + (s.size() < 2 ? "0" + s : s);
+}
+
+void print_fields(const track& t) {
+    std::cout << "  file   : " << t.path.u8string() << "\n"
+              << "  length : " << format_length(t.length_seconds)
+              << (t.modified ? "   (modified, not saved)" : "") << "\n";
+    for (std::size_t i = 0; i < field_count; ++i)
+        std::cout << "  " << padded(std::to_string(i + 1) + ".", 4)
+                  << padded(field_labels[i].label, 13) << ": "
+                  << field_value(t, field_labels[i].field) << "\n";
+}
+
+}
+
+void menu::run(const std::optional<fs::path>& initial_dir) {
+    if (initial_dir)
+        load(*initial_dir);
+
+    while (true) {
+        print_header();
+        print_options();
+
+        auto line = console::prompt("> ");
+        if (!line) {
+            std::cout << "\n";
+            return;
+        }
+
+        const std::string choice = console::trim(*line);
+        if (choice == "1")      open_folder();
+        else if (choice == "2") list_tracks();
+        else if (choice == "3") show_track();
+        else if (choice == "4") edit_track();
+        else if (choice == "5") clear_track();
+        else if (choice == "6") remove_track();
+        else if (choice == "7") save_all();
+        else if (choice == "0") {
+            if (confirm_exit())
+                return;
+        }
+        else
+            std::cout << "invalid option: \"" << *line << "\"\n";
+    }
+}
+
+void menu::print_header() const {
+    std::cout << "\n=== peach_tag ===  " << lib.size() << " track(s)";
+    if (std::size_t modified = lib.modified_count())
+        std::cout << ", " << modified << " not saved";
+    std::cout << "\n";
+}
+
+void menu::print_options() const {
+    std::cout << "1. open folder\n"
+              << "2. list tracks\n"
+              << "3. show track\n"
+              << "4. edit track\n"
+              << "5. clear tags\n"
+              << "6. remove from library\n"
+              << "7. save all\n"
+              << "0. exit\n";
+}
+
+void menu::open_folder() {
+    auto path = console::prompt("folder: ");
+    if (!path || path->empty())
+        return;
+
+    std::string cleaned = *path;
+    if (cleaned.size() >= 2 && cleaned.front() == '"' && cleaned.back() == '"')
+        cleaned = cleaned.substr(1, cleaned.size() - 2);
+
+    load(fs::u8path(cleaned));
+}
+
+void menu::load(const fs::path& dir) {
+    std::cout << "loading " << dir.u8string() << "\n";
+    batch_result r = lib.load_directory(dir, console::print_progress);
+
+    std::cout << r.ok << " track(s) loaded";
+    if (!r.failed.empty())
+        std::cout << ", " << r.failed.size() << " failed";
+    std::cout << "\n";
+
+    const std::size_t max_shown = 10;
+    for (std::size_t i = 0; i < r.failed.size() && i < max_shown; ++i)
+        std::cout << "  failed: " << r.failed[i].u8string() << "\n";
+    if (r.failed.size() > max_shown)
+        std::cout << "  ... and " << r.failed.size() - max_shown << " more\n";
+
+    listed.clear();
+}
+
+void menu::list_tracks() {
+    listed.clear();
+    lib.for_each([&](const track& t) { listed.push_back(t.path); });
+
+    if (listed.empty()) {
+        std::cout << "library is empty\n";
+        return;
+    }
+
+    for (std::size_t i = 0; i < listed.size(); ++i) {
+        const track* t = lib.get(listed[i]);
+        std::cout << padded(std::to_string(i + 1) + ".", 6) << display_name(*t);
+        if (!t->album.empty())
+            std::cout << "  [" << t->album << "]";
+        if (t->modified)
+            std::cout << "  *";
+        std::cout << "\n";
+    }
+}
+
+std::optional<fs::path> menu::pick_track() {
+    if (listed.empty()) {
+        std::cout << "list the tracks first (option 2)\n";
+        return std::nullopt;
+    }
+
+    auto line = console::prompt("track number: ");
+    if (!line)
+        return std::nullopt;
+
+    auto n = console::to_number(*line);
+    if (!n || *n == 0 || *n > listed.size() || !lib.get(listed[*n - 1])) {
+        std::cout << "invalid track: \"" << *line << "\"\n";
+        return std::nullopt;
+    }
+    return listed[*n - 1];
+}
+
+void menu::show_track() {
+    auto path = pick_track();
+    if (path)
+        print_fields(*lib.get(*path));
+}
+
+void menu::edit_track() {
+    auto path = pick_track();
+    if (!path)
+        return;
+
+    while (true) {
+        print_fields(*lib.get(*path));
+        auto line = console::prompt("field to edit (number or name, enter to finish): ");
+        if (!line || console::trim(*line).empty())
+            return;
+
+        const field_label* f = find_field(*line);
+        if (!f) {
+            std::cout << "invalid field: \"" << *line << "\"\n";
+            continue;
+        }
+        auto value = console::prompt(std::string("new ") + f->label + " (empty clears): ");
+        if (!value)
+            return;
+
+        lib.set_field(*path, f->field, *value);
+    }
+}
+
+void menu::clear_track() {
+    auto path = pick_track();
+    if (!path)
+        return;
+
+    if (!console::confirm("remove all tags from " + path->filename().u8string() + "?"))
+        return;
+
+    std::cout << (lib.clear_tags(*path) ? "tags removed\n" : "could not write the file\n");
+}
+
+void menu::remove_track() {
+    auto path = pick_track();
+    if (!path)
+        return;
+
+    const track* t = lib.get(*path);
+    if (t->modified && !console::confirm("this track has unsaved changes, remove anyway?"))
+        return;
+
+    lib.remove(*path);
+    std::cout << "removed from library (file not deleted)\n";
+}
+
+void menu::save_all() {
+    batch_result r = lib.save_all();
+    std::cout << r.ok << " track(s) saved";
+    if (!r.failed.empty())
+        std::cout << ", " << r.failed.size() << " failed";
+    std::cout << "\n";
+    for (const auto& path : r.failed)
+        std::cout << "  failed: " << path.u8string() << "\n";
+}
+
+bool menu::confirm_exit() {
+    if (lib.modified_count() == 0)
+        return true;
+
+    auto answer = console::prompt("you have unsaved changes. save before exit? (y/n/c to cancel) ");
+    if (!answer)
+        return true;
+    if (*answer == "c" || *answer == "C")
+        return false;
+    if (*answer == "y" || *answer == "Y") {
+        save_all();
+        return lib.modified_count() == 0;
+    }
+    return true;
+}

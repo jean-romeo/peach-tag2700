@@ -15,12 +15,14 @@ ifeq ($(OS),Windows_NT)
     EXE      = .exe
     APPFLAGS = -municode
     RM       = del /Q
+    NO_ERR   = 2>nul
     os_path  = .\$(subst /,\,$(1))
     os_files = $(subst /,\,$(1))
 else
     EXE      =
     APPFLAGS =
     RM       = rm -f
+    NO_ERR   = 2>/dev/null
     os_path  = ./$(1)
     os_files = $(1)
 endif
@@ -42,6 +44,6 @@ run: $(TARGET)
 	$(call os_path,$(TARGET)) "$(FILE)"
 
 clean:
-	-$(RM) $(call os_files,$(TARGET) $(TEST_BINS))
+	-$(RM) $(call os_files,$(TARGET) $(TEST_BINS)) $(NO_ERR)
 
 .PHONY: test run clean

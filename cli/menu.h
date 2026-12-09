@@ -1,0 +1,31 @@
+#pragma once
+
+#include <filesystem>
+#include <optional>
+#include <vector>
+
+#include "library/library.h"
+
+class menu {
+public:
+    void run(const std::optional<std::filesystem::path>& initial_dir);
+
+private:
+    library lib;
+    std::vector<std::filesystem::path> listed;
+
+    void print_header() const;
+    void print_options() const;
+
+    void open_folder();
+    void load(const std::filesystem::path& dir);
+    void list_tracks();
+    void show_track();
+    void edit_track();
+    void clear_track();
+    void remove_track();
+    void save_all();
+    bool confirm_exit();
+
+    std::optional<std::filesystem::path> pick_track();
+};
