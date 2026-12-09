@@ -62,6 +62,7 @@ public:
 
     bool clear_tags(const std::filesystem::path& path);
     bool remove(const std::filesystem::path& path);
+    void clear();
 
     template <typename F>
     void for_each(F f) const {

@@ -13,7 +13,7 @@ CORE_SRCS = $(filter-out cli/%,$(SRCS))
 ifeq ($(OS),Windows_NT)
     SHELL    = cmd.exe
     EXE      = .exe
-    APPFLAGS = -municode
+    APPFLAGS = -municode -lole32 -luuid
     RM       = del /Q
     NO_ERR   = 2>nul
     os_path  = .\$(subst /,\,$(1))

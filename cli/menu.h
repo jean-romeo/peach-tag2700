@@ -26,11 +26,15 @@ private:
     void print_listed(bool show_year) const;
     void show_track();
     void edit_track();
+    void edit_tracks(const std::vector<std::filesystem::path>& paths);
+    void print_common_fields(const std::vector<std::filesystem::path>& paths) const;
     void clear_track();
     void remove_track();
+    void remove_all();
     void save_all();
     bool confirm_exit();
 
     std::optional<std::filesystem::path> pick_track();
+    std::optional<std::filesystem::path> track_from_input(const std::string& line);
     std::optional<std::string> choose_suggestion(track_field f, const std::string& prefix);
 };

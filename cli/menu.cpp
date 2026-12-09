@@ -2,8 +2,10 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "cli/console.h"
+#include "cli/folder_picker.h"
 
 namespace fs = std::filesystem;
 
@@ -12,19 +14,20 @@ namespace {
 struct field_label {
     track_field field;
     const char* label;
+    bool per_track;
 };
 
 const field_label field_labels[] = {
-    {track_field::title, "title"},
-    {track_field::artist, "artist"},
-    {track_field::album, "album"},
-    {track_field::album_artist, "album artist"},
-    {track_field::genre, "genre"},
-    {track_field::date, "date"},
-    {track_field::track_number, "track"},
-    {track_field::disc_number, "disc"},
-    {track_field::comment, "comment"},
-    {track_field::isrc, "isrc"},
+    {track_field::title, "title", true},
+    {track_field::artist, "artist", false},
+    {track_field::album, "album", false},
+    {track_field::album_artist, "album artist", false},
+    {track_field::genre, "genre", false},
+    {track_field::date, "date", false},
+    {track_field::track_number, "track", true},
+    {track_field::disc_number, "disc", false},
+    {track_field::comment, "comment", false},
+    {track_field::isrc, "isrc", true},
 };
 
 const std::size_t field_count = sizeof(field_labels) / sizeof(field_labels[0]);
@@ -54,6 +57,40 @@ std::string display_name(const track& t) {
 std::string format_length(int seconds) {
     std::string s = std::to_string(seconds % 60);
     return std::to_string(seconds / 60) + ":" + (s.size() < 2 ? "0" + s : s);
+}
+
+std::optional<std::vector<std::size_t>> parse_selection(const std::string& input, std::size_t max) {
+    const std::string text = console::trim(input);
+    std::vector<std::size_t> result;
+
+    if (text == "all") {
+        for (std::size_t i = 1; i <= max; ++i)
+            result.push_back(i);
+        return result;
+    }
+
+    std::vector<bool> chosen(max + 1, false);
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        std::size_t comma = text.find(',', start);
+        if (comma == std::string::npos)
+            comma = text.size();
+        const std::string part = console::trim(text.substr(start, comma - start));
+        start = comma + 1;
+
+        std::size_t dash = part.find('-');
+        auto first = console::to_number(part.substr(0, dash));
+        auto last = dash == std::string::npos ? first : console::to_number(part.substr(dash + 1));
+        if (!first || !last || *first == 0 || *first > *last || *last > max)
+            return std::nullopt;
+
+        for (std::size_t i = *first; i <= *last; ++i)
+            if (!chosen[i]) {
+                chosen[i] = true;
+                result.push_back(i);
+            }
+    }
+    return result;
 }
 
 void print_fields(const track& t) {
@@ -122,6 +159,19 @@ void menu::print_options() const {
 }
 
 void menu::open_folder() {
+    std::cout << "choose a folder in the window that opened...\n";
+    folder_choice choice = pick_folder("peach_tag - choose a music folder");
+
+    if (choice.status == pick_status::picked) {
+        load(choice.path);
+        return;
+    }
+    if (choice.status == pick_status::cancelled) {
+        std::cout << "cancelled\n";
+        return;
+    }
+
+    std::cout << "could not open the folder window, type the path instead\n";
     auto path = console::prompt("folder: ");
     if (!path || path->empty())
         return;
@@ -212,10 +262,18 @@ std::optional<fs::path> menu::pick_track() {
     auto line = console::prompt("track number: ");
     if (!line)
         return std::nullopt;
+    return track_from_input(*line);
+}
 
-    auto n = console::to_number(*line);
+std::optional<fs::path> menu::track_from_input(const std::string& line) {
+    if (listed.empty()) {
+        std::cout << "list the tracks first (option 2)\n";
+        return std::nullopt;
+    }
+
+    auto n = console::to_number(line);
     if (!n || *n == 0 || *n > listed.size() || !lib.get(listed[*n - 1])) {
-        std::cout << "invalid track: \"" << *line << "\"\n";
+        std::cout << "invalid track: \"" << line << "\"\n";
         return std::nullopt;
     }
     return listed[*n - 1];
@@ -228,12 +286,64 @@ void menu::show_track() {
 }
 
 void menu::edit_track() {
-    auto path = pick_track();
-    if (!path)
+    if (listed.empty()) {
+        std::cout << "list the tracks first (option 2)\n";
+        return;
+    }
+
+    auto line = console::prompt("track number(s) (e.g. 3 or 1,4,7-10 or all): ");
+    if (!line)
         return;
 
+    auto selection = parse_selection(*line, listed.size());
+    if (!selection) {
+        std::cout << "invalid selection: \"" << *line << "\"\n";
+        return;
+    }
+
+    std::vector<fs::path> paths;
+    for (std::size_t n : *selection)
+        if (lib.get(listed[n - 1]))
+            paths.push_back(listed[n - 1]);
+
+    if (paths.empty()) {
+        std::cout << "those tracks are no longer in the library\n";
+        return;
+    }
+    edit_tracks(paths);
+}
+
+void menu::print_common_fields(const std::vector<fs::path>& paths) const {
+    std::cout << "  editing " << paths.size() << " tracks\n";
+    for (std::size_t i = 0; i < field_count; ++i) {
+        const field_label& f = field_labels[i];
+        std::string shown;
+
+        if (f.per_track) {
+            shown = "(per track, edit one at a time)";
+        } else {
+            const std::string& first = field_value(*lib.get(paths[0]), f.field);
+            bool same = true;
+            for (const auto& p : paths)
+                if (field_value(*lib.get(p), f.field) != first)
+                    same = false;
+            shown = same ? first : "(various)";
+        }
+
+        std::cout << "  " << padded(std::to_string(i + 1) + ".", 4) << padded(f.label, 13)
+                  << ": " << shown << "\n";
+    }
+}
+
+void menu::edit_tracks(const std::vector<fs::path>& paths) {
+    const bool many = paths.size() > 1;
+
     while (true) {
-        print_fields(*lib.get(*path));
+        if (many)
+            print_common_fields(paths);
+        else
+            print_fields(*lib.get(paths[0]));
+
         auto line = console::prompt("field to edit (number or name, enter to finish): ");
         if (!line || console::trim(*line).empty())
             return;
@@ -243,6 +353,11 @@ void menu::edit_track() {
             std::cout << "invalid field: \"" << *line << "\"\n";
             continue;
         }
+        if (many && f->per_track) {
+            std::cout << f->label << " is different for each track, edit it one track at a time\n";
+            continue;
+        }
+
         const bool can_suggest = library::has_suggestions(f->field);
         auto value = console::prompt(std::string("new ") + f->label +
                                      (can_suggest ? " (empty clears, end with * to search): "
@@ -257,7 +372,10 @@ void menu::edit_track() {
             *value = *chosen;
         }
 
-        lib.set_field(*path, f->field, *value);
+        for (const auto& p : paths)
+            lib.set_field(p, f->field, *value);
+        if (many)
+            std::cout << f->label << " set on " << paths.size() << " tracks\n";
     }
 }
 
@@ -315,7 +433,20 @@ void menu::clear_track() {
 }
 
 void menu::remove_track() {
-    auto path = pick_track();
+    if (lib.size() == 0) {
+        std::cout << "library is empty\n";
+        return;
+    }
+
+    auto line = console::prompt("track number (or \"all\"): ");
+    if (!line)
+        return;
+    if (console::trim(*line) == "all") {
+        remove_all();
+        return;
+    }
+
+    auto path = track_from_input(*line);
     if (!path)
         return;
 
@@ -325,6 +456,20 @@ void menu::remove_track() {
 
     lib.remove(*path);
     std::cout << "removed from library (file not deleted)\n";
+}
+
+void menu::remove_all() {
+    std::string question = "remove all " + std::to_string(lib.size()) +
+                           " track(s) from the library? (files are not deleted)";
+    if (std::size_t modified = lib.modified_count())
+        question += "\n" + std::to_string(modified) + " track(s) have unsaved changes that will be lost.";
+
+    if (!console::confirm(question))
+        return;
+
+    lib.clear();
+    listed.clear();
+    std::cout << "library cleared\n";
 }
 
 void menu::save_all() {

@@ -306,6 +306,16 @@ bool library::remove(const fs::path& path) {
     return tracks.erase(key);
 }
 
+void library::clear() {
+    tracks.clear();
+    by_artist.clear();
+    by_year.clear();
+    words.clear();
+    artist_names.clear();
+    album_names.clear();
+    genre_names.clear();
+}
+
 std::size_t library::modified_count() const {
     std::size_t count = 0;
     for_each([&](const track& t) {
