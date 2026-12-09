@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -55,6 +56,12 @@ struct fix_report {
     std::vector<fix_item> items;
 };
 
+struct similar_pair {
+    name_match first;
+    name_match second;
+    double score;
+};
+
 class library {
 public:
     using progress_callback = std::function<void(std::size_t current, std::size_t total)>;
@@ -97,6 +104,11 @@ public:
     static bool has_suggestions(track_field f);
 
     fix_report tracks_to_fix(std::size_t limit) const;
+
+    std::vector<const track*> find_text(const std::string& text) const;
+    std::vector<similar_pair> similar_names(track_field f, double threshold) const;
+    std::size_t rename_value(track_field f, const std::string& from, const std::string& to);
+    static std::optional<track_field> field_from_name(const std::string& name);
     static std::vector<track_field> missing_fields(const track& t);
 
     std::size_t size() const { return tracks.size(); }

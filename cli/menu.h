@@ -24,6 +24,9 @@ private:
     void filter_by_year();
     void search();
     void show_tracks_to_fix();
+    void find_text();
+    void similar_names();
+    void tags_from_filename();
     void print_listed(bool show_year) const;
     void show_track();
     void edit_track();

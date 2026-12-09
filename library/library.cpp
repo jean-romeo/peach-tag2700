@@ -5,6 +5,7 @@
 #include <system_error>
 
 #include "structures/min_heap.h"
+#include "structures/strings.h"
 #include "tagger/tagger.h"
 
 namespace fs = std::filesystem;
@@ -341,6 +342,112 @@ fix_report library::tracks_to_fix(std::size_t limit) const {
         report.items.push_back(fix_item{t, missing_fields(*t)});
     }
     return report;
+}
+
+std::vector<const track*> library::find_text(const std::string& text) const {
+    std::vector<const track*> result;
+    const std::string needle = fold(text);
+    if (needle.empty())
+        return result;
+
+    const kmp_pattern pattern(needle);
+    const track_field searched[] = {
+        track_field::title, track_field::artist, track_field::album,
+        track_field::album_artist, track_field::genre, track_field::comment,
+    };
+
+    by_artist.for_each([&](const artist_key&, const std::string& key) {
+        const track* t = tracks.find(key);
+        for (track_field f : searched) {
+            if (pattern.found_in(fold(field_value(*t, f)))) {
+                result.push_back(t);
+                return;
+            }
+        }
+    });
+    return result;
+}
+
+std::vector<similar_pair> library::similar_names(track_field f, double threshold) const {
+    const std::vector<name_match> names = suggest(f, "");
+
+    std::vector<std::u32string> normalized;
+    for (const name_match& n : names)
+        normalized.push_back(to_code_points(normalize(n.name)));
+
+    using priority = std::pair<double, std::size_t>;
+    min_heap<priority, similar_pair> ranked;
+    std::size_t order = 0;
+
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        for (std::size_t j = i + 1; j < names.size(); ++j) {
+            const std::u32string& a = normalized[i];
+            const std::u32string& b = normalized[j];
+            const std::size_t longest = std::max(a.size(), b.size());
+            if (longest == 0)
+                continue;
+
+            const std::size_t length_gap = a.size() > b.size() ? a.size() - b.size() : b.size() - a.size();
+            if (1.0 - static_cast<double>(length_gap) / longest < threshold)
+                continue;
+
+            const double score = 1.0 - static_cast<double>(levenshtein(a, b)) / longest;
+            if (score >= threshold)
+                ranked.push({-score, order++}, similar_pair{names[i], names[j], score});
+        }
+    }
+
+    std::vector<similar_pair> result;
+    while (!ranked.empty())
+        result.push_back(ranked.pop().value);
+    return result;
+}
+
+std::size_t library::rename_value(track_field f, const std::string& from, const std::string& to) {
+    const trie<std::string>* names = names_for(f);
+    if (!names)
+        return 0;
+
+    const std::vector<std::string>* ids = names->find(to_lower(from));
+    if (!ids)
+        return 0;
+
+    std::vector<fs::path> paths;
+    for (const std::string& id : *ids)
+        paths.push_back(tracks.find(id)->path);
+
+    std::vector<track_field> fields{f};
+    if (f == track_field::artist)
+        fields.push_back(track_field::album_artist);
+
+    std::size_t changed = 0;
+    for (const fs::path& path : paths) {
+        bool any = false;
+        for (track_field field : fields) {
+            if (to_lower(field_value(*get(path), field)) == to_lower(from)) {
+                set_field(path, field, to);
+                any = true;
+            }
+        }
+        if (any)
+            ++changed;
+    }
+    return changed;
+}
+
+std::optional<track_field> library::field_from_name(const std::string& name) {
+    const std::string n = to_lower(name);
+    if (n == "title")                             return track_field::title;
+    if (n == "artist")                            return track_field::artist;
+    if (n == "album")                             return track_field::album;
+    if (n == "album_artist" || n == "albumartist") return track_field::album_artist;
+    if (n == "genre")                             return track_field::genre;
+    if (n == "date" || n == "year")               return track_field::date;
+    if (n == "track")                             return track_field::track_number;
+    if (n == "disc")                              return track_field::disc_number;
+    if (n == "comment")                           return track_field::comment;
+    if (n == "isrc")                              return track_field::isrc;
+    return std::nullopt;
 }
 
 void library::clear() {

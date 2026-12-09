@@ -6,6 +6,7 @@
 
 #include "cli/console.h"
 #include "cli/folder_picker.h"
+#include "structures/strings.h"
 
 namespace fs = std::filesystem;
 
@@ -137,6 +138,9 @@ void menu::run(const std::optional<fs::path>& initial_dir) {
         else if (choice == "8") filter_by_year();
         else if (choice == "9") search();
         else if (choice == "10") show_tracks_to_fix();
+        else if (choice == "11") find_text();
+        else if (choice == "12") similar_names();
+        else if (choice == "13") tags_from_filename();
         else if (choice == "0") {
             if (confirm_exit())
                 return;
@@ -164,6 +168,9 @@ void menu::print_options() const {
               << "8. filter by year\n"
               << "9. search\n"
               << "10. tracks to fix\n"
+              << "11. find text\n"
+              << "12. similar names\n"
+              << "13. tags from filename\n"
               << "0. exit\n";
 }
 
@@ -452,6 +459,171 @@ void menu::show_tracks_to_fix() {
         std::cout << padded(std::to_string(i + 1) + ".", 6) << display_name(*item.t)
                   << "\n      missing " << item.missing.size() << ": " << missing << "\n";
     }
+}
+
+void menu::find_text() {
+    auto line = console::prompt("find text (anywhere in title, artist, album, genre, comment): ");
+    if (!line || console::trim(*line).empty())
+        return;
+
+    listed.clear();
+    for (const track* t : lib.find_text(*line))
+        listed.push_back(t->path);
+
+    if (listed.empty()) {
+        std::cout << "no tracks contain \"" << *line << "\"\n";
+        return;
+    }
+    print_listed(false);
+}
+
+void menu::similar_names() {
+    auto line = console::prompt("field (artist, album or genre, enter = artist): ");
+    if (!line)
+        return;
+
+    track_field f = track_field::artist;
+    const std::string name = console::trim(*line);
+    if (!name.empty()) {
+        auto parsed = library::field_from_name(name);
+        if (!parsed || !library::has_suggestions(*parsed) || *parsed == track_field::album_artist) {
+            std::cout << "invalid field: \"" << *line << "\"\n";
+            return;
+        }
+        f = *parsed;
+    }
+
+    const double threshold = 0.8;
+    const std::vector<similar_pair> pairs = lib.similar_names(f, threshold);
+    if (pairs.empty()) {
+        std::cout << "no similar " << label_of(f) << " names found\n";
+        return;
+    }
+
+    const auto describe = [](const name_match& m) {
+        return "\"" + m.name + "\" (" + std::to_string(m.count) + " track" +
+               (m.count == 1 ? "" : "s") + ")";
+    };
+
+    const std::size_t max_shown = 20;
+    for (std::size_t i = 0; i < pairs.size() && i < max_shown; ++i) {
+        const int percent = static_cast<int>(pairs[i].score * 100 + 0.5);
+        std::cout << padded(std::to_string(i + 1) + ".", 5) << describe(pairs[i].first) << "  ~  "
+                  << describe(pairs[i].second) << "  " << percent << "%\n";
+    }
+    if (pairs.size() > max_shown)
+        std::cout << "  ... and " << pairs.size() - max_shown << " more\n";
+
+    auto choice = console::prompt("pair to unify (enter to skip): ");
+    if (!choice || console::trim(*choice).empty())
+        return;
+    auto n = console::to_number(*choice);
+    if (!n || *n == 0 || *n > pairs.size() || *n > max_shown) {
+        std::cout << "invalid pair: \"" << *choice << "\"\n";
+        return;
+    }
+    const similar_pair& pair = pairs[*n - 1];
+
+    std::cout << "1. " << pair.first.name << "\n2. " << pair.second.name << "\n";
+    auto keep = console::prompt("keep which name? (1/2, enter to cancel): ");
+    if (!keep || console::trim(*keep).empty())
+        return;
+
+    const std::string k = console::trim(*keep);
+    if (k != "1" && k != "2") {
+        std::cout << "invalid choice: \"" << *keep << "\"\n";
+        return;
+    }
+    const std::string& to = k == "1" ? pair.first.name : pair.second.name;
+    const std::string& from = k == "1" ? pair.second.name : pair.first.name;
+
+    const std::size_t changed = lib.rename_value(f, from, to);
+    std::cout << label_of(f) << " \"" << from << "\" -> \"" << to << "\" on " << changed
+              << " track(s) (not saved yet)\n";
+}
+
+void menu::tags_from_filename() {
+    if (listed.empty()) {
+        std::cout << "list the tracks first (option 2)\n";
+        return;
+    }
+
+    auto line = console::prompt("track number(s) (e.g. 3 or 1,4,7-10 or all): ");
+    if (!line)
+        return;
+    auto selection = parse_selection(*line, listed.size());
+    if (!selection) {
+        std::cout << "invalid selection: \"" << *line << "\"\n";
+        return;
+    }
+
+    std::cout << "fields: %title% %artist% %album% %album_artist% %genre% %date% %track% %disc% "
+                 "%comment% %isrc%, use %skip% to ignore a part\n";
+    auto mask_line = console::prompt("mask (e.g. %track% - %artist% - %title%): ");
+    if (!mask_line || console::trim(*mask_line).empty())
+        return;
+
+    auto parts = parse_mask(*mask_line);
+    if (!parts) {
+        std::cout << "invalid mask: \"" << *mask_line << "\"\n";
+        return;
+    }
+    for (const mask_part& part : *parts) {
+        if (part.is_field && part.text != "skip" && !library::field_from_name(part.text)) {
+            std::cout << "unknown field: %" << part.text << "%\n";
+            return;
+        }
+    }
+
+    struct planned {
+        fs::path path;
+        std::vector<std::pair<track_field, std::string>> values;
+    };
+    std::vector<planned> plan;
+    std::vector<fs::path> not_matched;
+
+    for (std::size_t n : *selection) {
+        const fs::path& path = listed[n - 1];
+        if (!lib.get(path))
+            continue;
+
+        auto values = apply_mask(*parts, path.stem().u8string());
+        if (!values) {
+            not_matched.push_back(path);
+            continue;
+        }
+
+        planned p{path, {}};
+        for (const auto& [field_name, value] : *values)
+            if (field_name != "skip")
+                p.values.push_back({*library::field_from_name(field_name), value});
+        plan.push_back(p);
+    }
+
+    const std::size_t max_shown = 10;
+    for (std::size_t i = 0; i < plan.size() && i < max_shown; ++i) {
+        std::cout << "  " << plan[i].path.filename().u8string() << "\n";
+        for (const auto& [field, value] : plan[i].values)
+            std::cout << "      " << padded(label_of(field), 13) << ": " << value << "\n";
+    }
+    if (plan.size() > max_shown)
+        std::cout << "  ... and " << plan.size() - max_shown << " more\n";
+    for (std::size_t i = 0; i < not_matched.size() && i < max_shown; ++i)
+        std::cout << "  does not match: " << not_matched[i].filename().u8string() << "\n";
+    if (not_matched.size() > max_shown)
+        std::cout << "  ... and " << not_matched.size() - max_shown << " more that do not match\n";
+
+    if (plan.empty()) {
+        std::cout << "no file name matches the mask\n";
+        return;
+    }
+    if (!console::confirm("apply to " + std::to_string(plan.size()) + " track(s)?"))
+        return;
+
+    for (const planned& p : plan)
+        for (const auto& [field, value] : p.values)
+            lib.set_field(p.path, field, value);
+    std::cout << plan.size() << " track(s) updated (not saved yet)\n";
 }
 
 void menu::search() {
