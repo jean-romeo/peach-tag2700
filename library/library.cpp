@@ -4,11 +4,17 @@
 #include <cctype>
 #include <system_error>
 
+#include "structures/min_heap.h"
 #include "tagger/tagger.h"
 
 namespace fs = std::filesystem;
 
 namespace {
+
+const track_field important_fields[] = {
+    track_field::title, track_field::artist, track_field::album,
+    track_field::genre, track_field::date,   track_field::track_number,
+};
 
 const char* const supported_extensions[] = {
     ".mp3", ".flac", ".ogg", ".opus", ".m4a", ".mp4",
@@ -304,6 +310,37 @@ bool library::remove(const fs::path& path) {
 
     index_remove(*t, key);
     return tracks.erase(key);
+}
+
+std::vector<track_field> library::missing_fields(const track& t) {
+    std::vector<track_field> missing;
+    for (track_field f : important_fields)
+        if (field_value(t, f).empty())
+            missing.push_back(f);
+    return missing;
+}
+
+fix_report library::tracks_to_fix(std::size_t limit) const {
+    using priority = std::pair<int, std::size_t>;
+    std::vector<min_heap<priority, std::string>::entry> entries;
+
+    std::size_t order = 0;
+    by_artist.for_each([&](const artist_key&, const std::string& key) {
+        const std::size_t missing = missing_fields(*tracks.find(key)).size();
+        if (missing > 0)
+            entries.push_back({{-static_cast<int>(missing), order}, key});
+        ++order;
+    });
+
+    fix_report report;
+    report.total = entries.size();
+
+    min_heap<priority, std::string> heap(std::move(entries));
+    while (!heap.empty() && report.items.size() < limit) {
+        const track* t = tracks.find(heap.pop().value);
+        report.items.push_back(fix_item{t, missing_fields(*t)});
+    }
+    return report;
 }
 
 void library::clear() {

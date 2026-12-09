@@ -23,6 +23,7 @@ private:
     void list_tracks();
     void filter_by_year();
     void search();
+    void show_tracks_to_fix();
     void print_listed(bool show_year) const;
     void show_track();
     void edit_track();

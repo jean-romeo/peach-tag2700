@@ -45,6 +45,16 @@ struct name_match {
     std::size_t count;
 };
 
+struct fix_item {
+    const track* t;
+    std::vector<track_field> missing;
+};
+
+struct fix_report {
+    std::size_t total = 0;
+    std::vector<fix_item> items;
+};
+
 class library {
 public:
     using progress_callback = std::function<void(std::size_t current, std::size_t total)>;
@@ -85,6 +95,9 @@ public:
     std::vector<const track*> search(const std::string& query) const;
     std::vector<name_match> suggest(track_field f, const std::string& prefix) const;
     static bool has_suggestions(track_field f);
+
+    fix_report tracks_to_fix(std::size_t limit) const;
+    static std::vector<track_field> missing_fields(const track& t);
 
     std::size_t size() const { return tracks.size(); }
     std::size_t modified_count() const;

@@ -44,6 +44,13 @@ const field_label* find_field(const std::string& input) {
     return nullptr;
 }
 
+const char* label_of(track_field f) {
+    for (const auto& fl : field_labels)
+        if (fl.field == f)
+            return fl.label;
+    return "?";
+}
+
 std::string padded(const std::string& s, std::size_t width) {
     return s.size() >= width ? s : s + std::string(width - s.size(), ' ');
 }
@@ -129,6 +136,7 @@ void menu::run(const std::optional<fs::path>& initial_dir) {
         else if (choice == "7") save_all();
         else if (choice == "8") filter_by_year();
         else if (choice == "9") search();
+        else if (choice == "10") show_tracks_to_fix();
         else if (choice == "0") {
             if (confirm_exit())
                 return;
@@ -155,6 +163,7 @@ void menu::print_options() const {
               << "7. save all\n"
               << "8. filter by year\n"
               << "9. search\n"
+              << "10. tracks to fix\n"
               << "0. exit\n";
 }
 
@@ -403,6 +412,46 @@ std::optional<std::string> menu::choose_suggestion(track_field f, const std::str
         return std::nullopt;
     }
     return matches[*n - 1].name;
+}
+
+void menu::show_tracks_to_fix() {
+    const std::size_t default_limit = 20;
+    auto line = console::prompt("how many (enter = " + std::to_string(default_limit) + "): ");
+    if (!line)
+        return;
+
+    std::size_t limit = default_limit;
+    if (!console::trim(*line).empty()) {
+        auto n = console::to_number(*line);
+        if (!n || *n == 0) {
+            std::cout << "invalid number: \"" << *line << "\"\n";
+            return;
+        }
+        limit = *n;
+    }
+
+    fix_report report = lib.tracks_to_fix(limit);
+    if (report.total == 0) {
+        std::cout << "no missing fields (title, artist, album, genre, date, track) in "
+                  << lib.size() << " track(s)\n";
+        return;
+    }
+
+    std::cout << report.total << " track(s) with missing fields, showing the "
+              << report.items.size() << " most incomplete:\n";
+
+    listed.clear();
+    for (std::size_t i = 0; i < report.items.size(); ++i) {
+        const fix_item& item = report.items[i];
+        listed.push_back(item.t->path);
+
+        std::string missing;
+        for (track_field f : item.missing)
+            missing += (missing.empty() ? "" : ", ") + std::string(label_of(f));
+
+        std::cout << padded(std::to_string(i + 1) + ".", 6) << display_name(*item.t)
+                  << "\n      missing " << item.missing.size() << ": " << missing << "\n";
+    }
 }
 
 void menu::search() {
