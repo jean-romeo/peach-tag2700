@@ -1,30 +1,47 @@
 MINGW ?= C:/msys64/mingw64
 
-MODULES = cli tagger structures
+MODULES = cli library tagger structures
 
 CXX      = g++
 CXXFLAGS = -std=c++17 -Wall -Wextra -g -I. -I$(MINGW)/include/taglib
-LDFLAGS  = -L$(MINGW)/lib -ltag
+LDLIBS   = -L$(MINGW)/lib -ltag
 
-SRCS = $(foreach m,$(MODULES),$(wildcard $(m)/*.cpp))
-HDRS = $(foreach m,$(MODULES),$(wildcard $(m)/*.h))
+SRCS      = $(foreach m,$(MODULES),$(wildcard $(m)/*.cpp))
+HDRS      = $(foreach m,$(MODULES),$(wildcard $(m)/*.h))
+CORE_SRCS = $(filter-out cli/%,$(SRCS))
 
 ifeq ($(OS),Windows_NT)
-    TARGET   = peach_tag.exe
-    LDFLAGS += -municode
+    SHELL    = cmd.exe
+    EXE      = .exe
+    APPFLAGS = -municode
     RM       = del /Q
+    os_path  = .\$(subst /,\,$(1))
+    os_files = $(subst /,\,$(1))
 else
-    TARGET   = peach_tag
+    EXE      =
+    APPFLAGS =
     RM       = rm -f
+    os_path  = ./$(1)
+    os_files = $(1)
 endif
 
+TARGET     = peach_tag$(EXE)
+TEST_SRCS  = $(wildcard tests/test_*.cpp)
+TEST_BINS  = $(TEST_SRCS:.cpp=$(EXE))
+
 $(TARGET): $(SRCS) $(HDRS)
-	$(CXX) $(CXXFLAGS) $(SRCS) -o $(TARGET) $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) $(SRCS) -o $(TARGET) $(LDLIBS) $(APPFLAGS)
+
+tests/%$(EXE): tests/%.cpp $(CORE_SRCS) $(HDRS)
+	$(CXX) $(CXXFLAGS) $< $(CORE_SRCS) -o $@ $(LDLIBS)
+
+test: $(TEST_BINS)
+	$(foreach t,$(TEST_BINS),$(call os_path,$(t)) &&) echo all tests passed
 
 run: $(TARGET)
-	./$(TARGET) "$(FILE)"
+	$(call os_path,$(TARGET)) "$(FILE)"
 
 clean:
-	-$(RM) $(TARGET)
+	-$(RM) $(call os_files,$(TARGET) $(TEST_BINS))
 
-.PHONY: run clean
+.PHONY: test run clean

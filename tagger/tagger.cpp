@@ -1,11 +1,23 @@
 #include "tagger/tagger.h"
 
 #include <fileref.h>
+#include <tdebuglistener.h>
 #include <tpropertymap.h>
 
 namespace tagger {
 
 namespace {
+
+class silent_listener : public TagLib::DebugListener {
+public:
+    void printMessage(const TagLib::String&) override {}
+};
+
+void silence_taglib() {
+    static silent_listener listener;
+    static const bool installed = (TagLib::setDebugListener(&listener), true);
+    (void)installed;
+}
 
 struct field_key {
     const char* key;
@@ -35,6 +47,7 @@ std::string first_value(const TagLib::PropertyMap& props, const char* key) {
 }
 
 std::optional<track> read_track(const std::filesystem::path& path) {
+    silence_taglib();
     TagLib::FileRef file(path.c_str());
     if (file.isNull())
         return std::nullopt;
@@ -53,6 +66,7 @@ std::optional<track> read_track(const std::filesystem::path& path) {
 }
 
 bool write_track(track& t) {
+    silence_taglib();
     TagLib::FileRef file(t.path.c_str(), false);
     if (file.isNull())
         return false;
@@ -78,6 +92,7 @@ bool write_track(track& t) {
 }
 
 bool clear_tags(const std::filesystem::path& path) {
+    silence_taglib();
     TagLib::FileRef file(path.c_str(), false);
     if (file.isNull())
         return false;
