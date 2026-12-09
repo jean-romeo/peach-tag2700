@@ -4,14 +4,39 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <tuple>
 #include <vector>
 
+#include "structures/avl_tree.h"
 #include "structures/hash_table.h"
 #include "tagger/track.h"
 
 struct batch_result {
     std::size_t ok = 0;
     std::vector<std::filesystem::path> failed;
+};
+
+struct artist_key {
+    bool no_artist;
+    std::string artist;
+    std::string album;
+    int track_number;
+    std::string path_key;
+
+    bool operator<(const artist_key& other) const {
+        return std::tie(no_artist, artist, album, track_number, path_key) <
+               std::tie(other.no_artist, other.artist, other.album, other.track_number,
+                        other.path_key);
+    }
+};
+
+struct year_key {
+    int year;
+    std::string path_key;
+
+    bool operator<(const year_key& other) const {
+        return std::tie(year, path_key) < std::tie(other.year, other.path_key);
+    }
 };
 
 class library {
@@ -22,7 +47,6 @@ public:
                                 const progress_callback& on_progress = nullptr);
     bool load_file(const std::filesystem::path& path);
 
-    track* get(const std::filesystem::path& path);
     const track* get(const std::filesystem::path& path) const;
 
     bool set_field(const std::filesystem::path& path, track_field f, const std::string& value);
@@ -38,13 +62,35 @@ public:
         tracks.for_each([&](const std::string&, const track& t) { f(t); });
     }
 
+    template <typename F>
+    void for_each_sorted(F f) const {
+        by_artist.for_each([&](const artist_key&, const std::string& key) {
+            f(*tracks.find(key));
+        });
+    }
+
+    template <typename F>
+    void for_each_in_years(int from, int to, F f) const {
+        by_year.range(year_key{from, ""}, year_key{to + 1, ""},
+                      [&](const year_key&, const std::string& key) { f(*tracks.find(key)); });
+    }
+
     std::size_t size() const { return tracks.size(); }
     std::size_t modified_count() const;
 
     static bool is_supported(const std::filesystem::path& path);
+    static int year_of(const track& t);
+    static int track_number_of(const track& t);
 
 private:
     hash_table<std::string, track> tracks;
+    avl_tree<artist_key, std::string> by_artist;
+    avl_tree<year_key, std::string> by_year;
 
     static std::string make_key(const std::filesystem::path& path);
+    static artist_key make_artist_key(const track& t, const std::string& key);
+    static year_key make_year_key(const track& t, const std::string& key);
+
+    void index_add(const track& t, const std::string& key);
+    void index_remove(const track& t, const std::string& key);
 };

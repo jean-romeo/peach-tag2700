@@ -20,6 +20,8 @@ private:
     void open_folder();
     void load(const std::filesystem::path& dir);
     void list_tracks();
+    void filter_by_year();
+    void print_listed(bool show_year) const;
     void show_track();
     void edit_track();
     void clear_track();

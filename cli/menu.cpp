@@ -90,6 +90,7 @@ void menu::run(const std::optional<fs::path>& initial_dir) {
         else if (choice == "5") clear_track();
         else if (choice == "6") remove_track();
         else if (choice == "7") save_all();
+        else if (choice == "8") filter_by_year();
         else if (choice == "0") {
             if (confirm_exit())
                 return;
@@ -114,6 +115,7 @@ void menu::print_options() const {
               << "5. clear tags\n"
               << "6. remove from library\n"
               << "7. save all\n"
+              << "8. filter by year\n"
               << "0. exit\n";
 }
 
@@ -147,24 +149,56 @@ void menu::load(const fs::path& dir) {
     listed.clear();
 }
 
-void menu::list_tracks() {
-    listed.clear();
-    lib.for_each([&](const track& t) { listed.push_back(t.path); });
-
-    if (listed.empty()) {
-        std::cout << "library is empty\n";
-        return;
-    }
-
+void menu::print_listed(bool show_year) const {
     for (std::size_t i = 0; i < listed.size(); ++i) {
         const track* t = lib.get(listed[i]);
-        std::cout << padded(std::to_string(i + 1) + ".", 6) << display_name(*t);
+        std::cout << padded(std::to_string(i + 1) + ".", 6);
+        if (show_year)
+            std::cout << library::year_of(*t) << "  ";
+        std::cout << display_name(*t);
         if (!t->album.empty())
             std::cout << "  [" << t->album << "]";
         if (t->modified)
             std::cout << "  *";
         std::cout << "\n";
     }
+}
+
+void menu::list_tracks() {
+    listed.clear();
+    lib.for_each_sorted([&](const track& t) { listed.push_back(t.path); });
+
+    if (listed.empty()) {
+        std::cout << "library is empty\n";
+        return;
+    }
+    print_listed(false);
+}
+
+void menu::filter_by_year() {
+    auto from_line = console::prompt("from year: ");
+    if (!from_line)
+        return;
+    auto to_line = console::prompt("to year (enter = same): ");
+    if (!to_line)
+        return;
+
+    auto from = console::to_number(*from_line);
+    auto to = console::trim(*to_line).empty() ? from : console::to_number(*to_line);
+    if (!from || !to || *from > *to) {
+        std::cout << "invalid range: \"" << *from_line << "\" to \"" << *to_line << "\"\n";
+        return;
+    }
+
+    listed.clear();
+    lib.for_each_in_years(static_cast<int>(*from), static_cast<int>(*to),
+                          [&](const track& t) { listed.push_back(t.path); });
+
+    if (listed.empty()) {
+        std::cout << "no tracks between " << *from << " and " << *to << "\n";
+        return;
+    }
+    print_listed(true);
 }
 
 std::optional<fs::path> menu::pick_track() {
