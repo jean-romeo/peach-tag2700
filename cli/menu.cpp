@@ -67,6 +67,13 @@ std::string format_length(int seconds) {
     return std::to_string(seconds / 60) + ":" + (s.size() < 2 ? "0" + s : s);
 }
 
+std::string lowered(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
 std::optional<std::vector<std::size_t>> parse_selection(const std::string& input, std::size_t max) {
     const std::string text = console::trim(input);
     std::vector<std::size_t> result;
@@ -141,6 +148,8 @@ void menu::run(const std::optional<fs::path>& initial_dir) {
         else if (choice == "11") find_text();
         else if (choice == "12") similar_names();
         else if (choice == "13") tags_from_filename();
+        else if (choice == "14") related_artists();
+        else if (choice == "15") artist_path();
         else if (choice == "0") {
             if (confirm_exit())
                 return;
@@ -171,6 +180,8 @@ void menu::print_options() const {
               << "11. find text\n"
               << "12. similar names\n"
               << "13. tags from filename\n"
+              << "14. related artists\n"
+              << "15. path between artists\n"
               << "0. exit\n";
 }
 
@@ -624,6 +635,100 @@ void menu::tags_from_filename() {
         for (const auto& [field, value] : p.values)
             lib.set_field(p.path, field, value);
     std::cout << plan.size() << " track(s) updated (not saved yet)\n";
+}
+
+std::optional<std::string> menu::ask_artist(const std::string& label) {
+    auto line = console::prompt(label + " (end with * to search): ");
+    if (!line || console::trim(*line).empty())
+        return std::nullopt;
+
+    std::string name = console::trim(*line);
+    const bool searching = name.back() == '*';
+    if (searching)
+        name.pop_back();
+
+    const std::vector<std::string> matches = lib.artists_starting_with(name);
+    if (!searching) {
+        for (const std::string& m : matches)
+            if (lowered(m) == lowered(name))
+                return m;
+        std::cout << "no artist named \"" << name << "\" (try " << name << "*)\n";
+        return std::nullopt;
+    }
+
+    if (matches.empty()) {
+        std::cout << "no artist starts with \"" << name << "\"\n";
+        return std::nullopt;
+    }
+
+    const std::size_t max_shown = 20;
+    for (std::size_t i = 0; i < matches.size() && i < max_shown; ++i)
+        std::cout << padded(std::to_string(i + 1) + ".", 5) << matches[i] << "\n";
+    if (matches.size() > max_shown)
+        std::cout << "  ... and " << matches.size() - max_shown << " more, type more letters\n";
+
+    auto choice = console::prompt("choose (enter to cancel): ");
+    if (!choice)
+        return std::nullopt;
+    auto n = console::to_number(*choice);
+    if (!n || *n == 0 || *n > matches.size() || *n > max_shown) {
+        if (!console::trim(*choice).empty())
+            std::cout << "invalid choice: \"" << *choice << "\"\n";
+        return std::nullopt;
+    }
+    return matches[*n - 1];
+}
+
+void menu::related_artists() {
+    const graph_stats stats = lib.artist_graph_stats();
+    std::cout << "artist graph: " << stats.artists << " artist(s), " << stats.links << " link(s)";
+    if (!stats.components.empty())
+        std::cout << ", " << stats.components.size() << " group(s), largest has " << stats.components[0];
+    std::cout << "\n";
+
+    auto name = ask_artist("artist");
+    if (!name)
+        return;
+
+    const std::size_t max_depth = 2;
+    const std::vector<related_artist> related = lib.related_artists(*name, max_depth);
+    if (related.empty()) {
+        std::cout << *name << " has no links to other artists in this library\n";
+        return;
+    }
+
+    std::size_t current = 0;
+    for (const related_artist& r : related) {
+        if (r.distance != current) {
+            current = r.distance;
+            std::cout << (current == 1 ? "worked with " : "distance ") << (current == 1 ? *name : std::to_string(current))
+                      << ":\n";
+        }
+        std::cout << "  " << r.name;
+        if (r.weight > 0)
+            std::cout << " (" << r.weight << ")";
+        std::cout << "\n";
+    }
+}
+
+void menu::artist_path() {
+    auto from = ask_artist("from artist");
+    if (!from)
+        return;
+    auto to = ask_artist("to artist");
+    if (!to)
+        return;
+
+    const std::vector<std::string> path = lib.artist_path(*from, *to);
+    if (path.empty()) {
+        std::cout << "no connection between " << *from << " and " << *to
+                  << " (they are in different groups of the graph)\n";
+        return;
+    }
+
+    for (std::size_t i = 0; i < path.size(); ++i)
+        std::cout << (i ? " -> " : "") << path[i];
+    std::cout << "\n" << path.size() - 1 << " step(s)\n";
 }
 
 void menu::search() {

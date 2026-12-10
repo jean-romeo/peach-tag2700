@@ -40,10 +40,13 @@ tests/%$(EXE): tests/%.cpp $(CORE_SRCS) $(HDRS)
 test: $(TEST_BINS)
 	$(foreach t,$(TEST_BINS),$(call os_path,$(t)) &&) echo all tests passed
 
+demo: tests/make_demo$(EXE)
+	$(call os_path,tests/make_demo$(EXE)) demo_music
+
 run: $(TARGET)
 	$(call os_path,$(TARGET)) "$(FILE)"
 
 clean:
-	-$(RM) $(call os_files,$(TARGET) $(TEST_BINS)) $(NO_ERR)
+	-$(RM) $(call os_files,$(TARGET) $(TEST_BINS) tests/make_demo$(EXE)) $(NO_ERR)
 
-.PHONY: test run clean
+.PHONY: test demo run clean

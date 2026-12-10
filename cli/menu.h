@@ -27,6 +27,9 @@ private:
     void find_text();
     void similar_names();
     void tags_from_filename();
+    void related_artists();
+    void artist_path();
+    std::optional<std::string> ask_artist(const std::string& label);
     void print_listed(bool show_year) const;
     void show_track();
     void edit_track();

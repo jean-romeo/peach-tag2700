@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "structures/avl_tree.h"
+#include "structures/graph.h"
 #include "structures/hash_table.h"
 #include "structures/trie.h"
 #include "tagger/track.h"
@@ -62,6 +63,18 @@ struct similar_pair {
     double score;
 };
 
+struct related_artist {
+    std::string name;
+    std::size_t distance;
+    std::size_t weight;
+};
+
+struct graph_stats {
+    std::size_t artists = 0;
+    std::size_t links = 0;
+    std::vector<std::size_t> components;
+};
+
 class library {
 public:
     using progress_callback = std::function<void(std::size_t current, std::size_t total)>;
@@ -109,6 +122,12 @@ public:
     std::vector<similar_pair> similar_names(track_field f, double threshold) const;
     std::size_t rename_value(track_field f, const std::string& from, const std::string& to);
     static std::optional<track_field> field_from_name(const std::string& name);
+
+    std::vector<related_artist> related_artists(const std::string& name, std::size_t max_depth) const;
+    std::vector<std::string> artist_path(const std::string& from, const std::string& to) const;
+    std::vector<std::string> artists_starting_with(const std::string& prefix) const;
+    graph_stats artist_graph_stats() const;
+    static std::vector<std::string> credited_artists(const track& t);
     static std::vector<track_field> missing_fields(const track& t);
 
     std::size_t size() const { return tracks.size(); }
@@ -127,6 +146,11 @@ private:
     trie<std::string> album_names;
     trie<std::string> genre_names;
 
+    mutable graph<std::string> artist_graph;
+    mutable hash_table<std::string, std::string> artist_display;
+    mutable trie<std::string> graph_names;
+    mutable bool graph_dirty = true;
+
     static std::string make_key(const std::filesystem::path& path);
     static artist_key make_artist_key(const track& t, const std::string& key);
     static year_key make_year_key(const track& t, const std::string& key);
@@ -135,4 +159,7 @@ private:
 
     void index_add(const track& t, const std::string& key);
     void index_remove(const track& t, const std::string& key);
+
+    void build_artist_graph() const;
+    std::string display_artist(const std::string& key) const;
 };
