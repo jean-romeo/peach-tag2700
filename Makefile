@@ -3,8 +3,8 @@ MINGW ?= C:/msys64/mingw64
 MODULES = cli library tagger structures
 
 CXX      = g++
-CXXFLAGS = -std=c++17 -Wall -Wextra -g -I. -I$(MINGW)/include/taglib
-LDLIBS   = -L$(MINGW)/lib -ltag
+CXXFLAGS = -std=c++17 -Wall -Wextra -g -I. $(TAGLIB_CFLAGS)
+LDLIBS   = $(TAGLIB_LIBS)
 
 SRCS      = $(foreach m,$(MODULES),$(wildcard $(m)/*.cpp))
 HDRS      = $(foreach m,$(MODULES),$(wildcard $(m)/*.h))
@@ -12,6 +12,8 @@ CORE_SRCS = $(filter-out cli/%,$(SRCS))
 
 ifeq ($(OS),Windows_NT)
     SHELL    = cmd.exe
+    TAGLIB_CFLAGS = -I$(MINGW)/include/taglib
+    TAGLIB_LIBS   = -L$(MINGW)/lib -ltag
     EXE      = .exe
     APPFLAGS = -municode -lole32 -luuid
     RM       = del /Q
@@ -19,6 +21,8 @@ ifeq ($(OS),Windows_NT)
     os_path  = .\$(subst /,\,$(1))
     os_files = $(subst /,\,$(1))
 else
+    TAGLIB_CFLAGS := $(shell pkg-config --cflags taglib)
+    TAGLIB_LIBS   := $(shell pkg-config --libs taglib)
     EXE      =
     APPFLAGS =
     RM       = rm -f

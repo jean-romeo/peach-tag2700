@@ -812,14 +812,20 @@ bool menu::confirm_exit() {
     if (lib.modified_count() == 0)
         return true;
 
-    auto answer = console::prompt("you have unsaved changes. save before exit? (y/n/c to cancel) ");
-    if (!answer)
-        return true;
-    if (*answer == "c" || *answer == "C")
-        return false;
-    if (*answer == "y" || *answer == "Y") {
-        save_all();
-        return lib.modified_count() == 0;
+    while (true) {
+        auto line = console::prompt("you have unsaved changes. save before exit? (y/n/c to cancel) ");
+        if (!line)
+            return true;
+
+        const std::string answer = lowered(console::trim(*line));
+        if (answer == "c")
+            return false;
+        if (answer == "n")
+            return true;
+        if (answer == "y") {
+            save_all();
+            return lib.modified_count() == 0;
+        }
+        std::cout << "invalid answer: \"" << *line << "\"\n";
     }
-    return true;
 }
